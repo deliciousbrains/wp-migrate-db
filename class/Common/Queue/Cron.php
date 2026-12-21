@@ -171,7 +171,7 @@ class Cron {
 			$memory_limit = '1000M';
 		}
 
-		return intval( $memory_limit ) * 1024 * 1024;
+		return wp_convert_hr_to_bytes( $memory_limit );
 	}
 
 	/**

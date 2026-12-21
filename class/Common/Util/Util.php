@@ -166,7 +166,7 @@ class Util
             $memory_limit = '256M';
         }
 
-        if (!$memory_limit || -1 === $memory_limit) {
+        if (!$memory_limit || '-1' === trim($memory_limit)) {
             $memory_limit = '1000M';
         }
 
