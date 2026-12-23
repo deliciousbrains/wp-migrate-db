@@ -47,6 +47,7 @@ class FullSiteExport
         $zip->addEmptyDir($this->determine_path('other_files', $stages));
         $zip->addEmptyDir($this->determine_path('theme_files', $stages));
         $zip->addEmptyDir($this->determine_path('plugin_files', $stages));
+        $zip->addEmptyDir($this->determine_path('mu_plugin_files', $stages));
         $zip->addEmptyDir($this->determine_path('media_files', $stages));
         $zip->addFromString(self::MANIFEST, $this->get_manifest_json());
         $zip->close();
