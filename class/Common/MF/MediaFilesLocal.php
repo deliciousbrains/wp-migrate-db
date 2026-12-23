@@ -353,7 +353,7 @@ class MediaFilesLocal
 
             $destination = $this->transfer_util->scan_destination_subpaths($basedir, $excludes);
             $to_delete   = Files_Util::diff_destination_files($destination, $manifest);
-            $result      = $this->transfer_util->delete_destination_files($basedir, $to_delete);
+            $result      = $this->transfer_util->delete_destination_files($basedir, $to_delete, $excludes);
 
             if (!empty($result['failed'])) {
                 error_log(sprintf('WP Migrate: %d destination media files could not be deleted.', (int)$result['failed']));

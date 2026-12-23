@@ -824,7 +824,7 @@ class Util
 
         $subpath = str_replace('\\', '/', $subpath);
 
-        if (preg_match('#^[a-zA-Z]:/#', $subpath)) {
+        if (preg_match('#^[a-zA-Z]:/#', $subpath) || '' !== $subpath && '/' === $subpath[0]) {
             return '';
         }
 
@@ -920,9 +920,9 @@ class Util
                     continue;
                 }
 
-                $match = Excludes::shouldExcludeFile($full_path, $excludes);
+                $relative_path = substr($full_path, strlen($basedir) + 1);
 
-                if (!empty($match['exclude'])) {
+                if (self::is_excluded_subpath($relative_path, $excludes)) {
                     continue;
                 }
 
@@ -936,6 +936,26 @@ class Util
     }
 
     /**
+     * Check a relative path against the exclude patterns.
+     *
+     * @param string $relative_path
+     * @param array  $excludes
+     * @return bool
+     */
+    public static function is_excluded_subpath($relative_path, $excludes)
+    {
+        $normalized = self::normalize_subpath($relative_path);
+
+        if ('' === $normalized) {
+            return true;
+        }
+
+        $match = Excludes::shouldExcludeFile($normalized, $excludes);
+
+        return !empty($match['exclude']);
+    }
+
+    /**
      * Delete files, given as paths relative to the uploads folder.
      * Every path is checked to stay inside the uploads folder before it
      * is removed. Empty subfolders left behind are pruned, but the
@@ -943,9 +963,10 @@ class Util
      *
      * @param string $basedir
      * @param array  $subpaths
+     * @param array  $excludes
      * @return array{deleted:int,failed:int}
      */
-    public function delete_destination_files($basedir, $subpaths)
+    public function delete_destination_files($basedir, $subpaths, $excludes = array())
     {
         $result = array(
             'deleted' => 0,
@@ -967,6 +988,11 @@ class Util
             $basename   = !empty($parts) ? end($parts) : '';
 
             if ('' === $normalized || '' === $basename || '.' === $basename[0]) {
+                $result['failed']++;
+                continue;
+            }
+
+            if (false !== strpos($basename, '-manifest') || self::is_excluded_subpath($normalized, $excludes)) {
                 $result['failed']++;
                 continue;
             }
@@ -1036,7 +1062,11 @@ class Util
     {
         $dir = self::get_wp_uploads_dir();
 
-        if (!$this->filesystem->mkdir($dir)) {
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0755, true);
+        }
+
+        if (!is_dir($dir)) {
             return false;
         }
 

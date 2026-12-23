@@ -314,7 +314,7 @@ class PluginHelper
         $destination = $this->transfer_util->scan_destination_subpaths($basedir, $excludes);
         $to_delete   = Util::diff_destination_files($destination, $manifest);
 
-        $result = $this->transfer_util->delete_destination_files($basedir, $to_delete);
+        $result = $this->transfer_util->delete_destination_files($basedir, $to_delete, $excludes);
 
         return $this->http->end_ajax(array(
             'deleted' => $result['deleted'],
