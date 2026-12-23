@@ -573,8 +573,8 @@ class Filesystem
         $return                       = array();
         $return['name']               = $entry;
         $return['relative_path']      = str_replace($abs_path, '', $full_path);
-        $return['wp_content_path']    = str_replace($this->slash_one_direction($content_path) . DIRECTORY_SEPARATOR, '', $full_path);
-        $return['relative_root_path'] = str_replace($this->slash_one_direction(ABSPATH), '', $full_path);
+        $return['wp_content_path']    = $this->strip_prefix_path($full_path, $content_path);
+        $return['relative_root_path'] = $this->strip_prefix_path($full_path, ABSPATH);
         $return['absolute_path']      = $full_path;
         $return['type']               = $this->is_dir($abs_path . DIRECTORY_SEPARATOR . $entry) ? 'd' : 'f';
         $return['size']               = $this->filesize($abs_path . DIRECTORY_SEPARATOR . $entry);
@@ -586,6 +586,32 @@ class Filesystem
         $return['folder_name'] = isset($exploded[1]) ? $exploded[1] : $return['relative_path'];
 
         return $return;
+    }
+
+    /**
+     * Strip a base directory from a path, returning the path relative to it.
+     *
+     * Both paths are normalized first. On Windows the base paths built from
+     * ABSPATH / WP_CONTENT_DIR can end in a backslash while the scanned path
+     * uses a forward slash at the same spot (trailingslashit() always adds
+     * '/'), so a plain string replacement would leave the whole absolute
+     * path in place. When the path is not under the base, it is returned
+     * unchanged apart from the normalization.
+     *
+     * @param string $path Full path to strip the base from.
+     * @param string $base Base directory the path is relative to.
+     * @return string Path relative to $base.
+     */
+    protected function strip_prefix_path($path, $base)
+    {
+        $normalized_path = wp_normalize_path($path);
+        $normalized_base = trailingslashit(wp_normalize_path($base));
+
+        if (0 === strpos($normalized_path, $normalized_base)) {
+            return ltrim(substr($normalized_path, strlen($normalized_base)), '/');
+        }
+
+        return $path;
     }
 
     /**
