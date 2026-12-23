@@ -43,13 +43,27 @@ class FullSiteExport
         if ($zip->open($file_name, ZipArchive::CREATE) !== TRUE) {
             return new \WP_Error('wp-migrate-db-export-not-created', __('Could not create ZIP Archive', 'wp-migrate-db'));
         }
-        $stages = json_decode($state_data['stages']);
-        $zip->addEmptyDir($this->determine_path('other_files', $stages));
-        $zip->addEmptyDir($this->determine_path('theme_files', $stages));
-        $zip->addEmptyDir($this->determine_path('plugin_files', $stages));
-        $zip->addEmptyDir($this->determine_path('media_files', $stages));
-        $zip->addFromString(self::MANIFEST, $this->get_manifest_json());
-        $zip->close();
+        $stages      = json_decode($state_data['stages']);
+        $directories = [
+            $this->determine_path('other_files', $stages),
+            $this->determine_path('theme_files', $stages),
+            $this->determine_path('plugin_files', $stages),
+            $this->determine_path('media_files', $stages),
+        ];
+        $directories = array_unique($directories);
+        foreach ($directories as $directory) {
+            if ( ! $zip->addEmptyDir($directory)) {
+                $zip->close();
+                return new \WP_Error('wp-migrate-db-export-not-written', __('Could not write ZIP Archive', 'wp-migrate-db'));
+            }
+        }
+        if ( ! $zip->addFromString(self::MANIFEST, $this->get_manifest_json())) {
+            $zip->close();
+            return new \WP_Error('wp-migrate-db-export-not-written', __('Could not write ZIP Archive', 'wp-migrate-db'));
+        }
+        if ( ! $zip->close()) {
+            return new \WP_Error('wp-migrate-db-export-not-written', __('Could not write ZIP Archive', 'wp-migrate-db'));
+        }
         return true;
     }
 
@@ -67,7 +81,9 @@ class FullSiteExport
         $zip_filename = $state_data['export_path'];
         $stage        = $state_data['stage'];
         $stages       = json_decode($state_data['stages']);
-        $zip->open($zip_filename);
+        if ($zip->open($zip_filename) !== TRUE) {
+            return new \WP_Error('wp-migrate-db-could-not-open-archive', __('Could not open ZIP Archive', 'wp-migrate-db'));
+        }
 
         $count      = 0;
         $total_size = 0;
@@ -82,6 +98,7 @@ class FullSiteExport
                 $relative_path = apply_filters('wpmdb_export_relative_path', $relative_path, $state_data);
                 $add_file      = $zip->addFile($file['absolute_path'], $path . DIRECTORY_SEPARATOR . $relative_path);
                 if ( ! $add_file) {
+                    $zip->close();
                     return new \WP_Error('wp-migrate-db-could-not-add-file-to-archive',
                         /* translators: %s is the file name. */
                         sprintf(__('Could not add %s to ZIP Archive', 'wp-migrate-db'), $file['name']));
@@ -91,7 +108,10 @@ class FullSiteExport
             }
         }
 
-        $zip->close();
+        if ( ! $zip->close()) {
+            return new \WP_Error('wp-migrate-db-export-not-written', __('Could not write ZIP Archive', 'wp-migrate-db'));
+        }
+
         return [
             'count'      => $count,
             'total_size' => $total_size
@@ -152,15 +172,47 @@ class FullSiteExport
     public function move_into_zip($dump_filename, $zip_filename)
     {
         $zip = new ZipArchive();
-        $zip->open($zip_filename);
-        $add_file = $zip->addFile($dump_filename, 'database.sql');
-        if ($add_file) {
-            $zip->close();
-            unlink($dump_filename);
-            return true;
+        if ($zip->open($zip_filename) !== TRUE) {
+            return false;
         }
-        return false;
+        if ( ! $zip->addFile($dump_filename, 'database.sql')) {
+            $zip->close();
+            return false;
+        }
+        if ( ! $zip->close()) {
+            return false;
+        }
+        unlink($dump_filename);
+        return true;
+    }
 
+    /**
+     * Validates that a ZIP archive is consistent and is a WP Migrate export.
+     *
+     * @param string $zip_filename
+     * @return bool|\WP_Error
+     **/
+    public function validate_export_zip($zip_filename)
+    {
+        $zip = new ZipArchive();
+        if ($zip->open($zip_filename, ZipArchive::CHECKCONS) !== TRUE) {
+            return new \WP_Error(
+                'wp-migrate-db-export-not-valid',
+                __('The ZIP Archive is invalid or could not be opened.', 'wp-migrate-db')
+            );
+        }
+
+        $has_manifest = $zip->locateName(self::MANIFEST) !== false;
+        $zip->close();
+
+        if ( ! $has_manifest) {
+            return new \WP_Error(
+                'wp-migrate-db-export-not-valid',
+                __('The ZIP Archive is not a valid WP Migrate export.', 'wp-migrate-db')
+            );
+        }
+
+        return true;
     }
 
     /**
