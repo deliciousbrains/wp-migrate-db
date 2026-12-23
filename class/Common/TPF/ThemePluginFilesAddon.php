@@ -332,7 +332,6 @@ class ThemePluginFilesAddon extends AddonAbstract
             '..',
             '.DS_Store',
             'wp-migrate-db-pro-compatibility.php',
-            'index.php'
         ];
 
         return $this->prepare_files_list(
@@ -358,7 +357,6 @@ class ThemePluginFilesAddon extends AddonAbstract
             '.',
             '..',
             '.DS_Store',
-            'index.php',
             'debug.log',
             'plugins',
             'mu-plugins',
@@ -375,6 +373,33 @@ class ThemePluginFilesAddon extends AddonAbstract
     }
 
      /**
+     * Adds the "Silence is golden" index.php file sitting directly in a
+     * standard wp-content subdirectory to a selectable lists array, when
+     * the file exists. get_plugins() and wp_get_themes() never surface
+     * these files, so they would otherwise be omitted from exports.
+     *
+     * @param array $list Selectable files list, keyed by file or directory name.
+     * @param string $path Absolute path to the index.php file.
+     * @return array
+     */
+    public function add_index_file_to_list($list, $path)
+    {
+        if (!is_array($list) || !file_exists($path)) {
+            return $list;
+        }
+
+        $list['index.php'] = [
+            [
+                'name'   => 'index.php',
+                'active' => false,
+                'path'   => $this->filesystem->slash_one_direction($path),
+            ],
+        ];
+
+        return $list;
+    }
+
+    /**
      * Gets all core files not including wp-content
      * @return bool|array
      */
@@ -457,7 +482,7 @@ class ThemePluginFilesAddon extends AddonAbstract
 
         if ($plugins_dir) {
             while (false !== ($file = readdir($plugins_dir))) {
-                if ('.' === $file[0] || 'index.php' === $file) {
+                if ('.' === $file[0]) {
                     continue;
                 }
 
@@ -519,11 +544,17 @@ class ThemePluginFilesAddon extends AddonAbstract
         }
 
         $exclude_wpdb_plugins                = in_array($intent, ['savefile', '']) ? false : true;
-        $site_details['plugins']             = $this->filesystem->get_local_plugins($exclude_wpdb_plugins);
+        $site_details['plugins']             = $this->add_index_file_to_list(
+            $this->filesystem->get_local_plugins($exclude_wpdb_plugins),
+            $this->filesystem->slash_one_direction(WP_PLUGIN_DIR) . DIRECTORY_SEPARATOR . 'index.php'
+        );
         $site_details['plugins_path']        = $this->filesystem->slash_one_direction(WP_PLUGIN_DIR);
         $site_details['muplugins']           = $this->get_local_muplugin_files();
         $site_details['muplugins_path']      = $this->filesystem->slash_one_direction(WPMU_PLUGIN_DIR);
-        $site_details['themes']              = $this->get_local_themes();
+        $site_details['themes']              = $this->add_index_file_to_list(
+            $this->get_local_themes(),
+            $this->filesystem->slash_one_direction(WP_CONTENT_DIR) . DIRECTORY_SEPARATOR . 'themes' . DIRECTORY_SEPARATOR . 'index.php'
+        );
         $site_details['themes_path']         = $this->filesystem->slash_one_direction(WP_CONTENT_DIR) . DIRECTORY_SEPARATOR . 'themes' . DIRECTORY_SEPARATOR;
         $site_details['others']              = $this->get_local_other_files();
         $site_details['content_dir']         = $this->filesystem->slash_one_direction(WP_CONTENT_DIR);
