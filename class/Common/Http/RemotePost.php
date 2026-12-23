@@ -98,7 +98,8 @@ class RemotePost extends Http
         if (function_exists('fsockopen') && 0 === strpos($url, 'https://') && 'ajax_verify_connection_to_remote_site' === $scope) {
             $url_parts = Util::parse_url($url);
             $host      = $url_parts['host'];
-            if ($pf = @fsockopen($host, 443, $err, $err_string, 1)) {
+            $port      = isset($url_parts['port']) ? (int) $url_parts['port'] : 443;
+            if ($pf = @fsockopen($host, $port, $err, $err_string, 1)) {
                 // worked
                 fclose($pf);
             } else {
