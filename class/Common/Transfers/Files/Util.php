@@ -807,4 +807,335 @@ class Util
         $split[]   = sanitize_file_name($file_path);
         return implode(DIRECTORY_SEPARATOR, $split);
     }
+
+    /**
+     * Normalize a manifest subpath to a forward slashed relative path.
+     * Returns an empty string for anything unsafe (parent traversal,
+     * absolute paths, drive letters, null bytes).
+     *
+     * @param mixed $subpath
+     * @return string
+     */
+    public static function normalize_subpath($subpath)
+    {
+        if (!is_string($subpath) || '' === $subpath || false !== strpos($subpath, "\0")) {
+            return '';
+        }
+
+        $subpath = str_replace('\\', '/', $subpath);
+
+        if (preg_match('#^[a-zA-Z]:/#', $subpath)) {
+            return '';
+        }
+
+        $parts = array();
+        foreach (explode('/', $subpath) as $part) {
+            if ('' === $part || '.' === $part) {
+                continue;
+            }
+
+            if ('..' === $part) {
+                return '';
+            }
+
+            $parts[] = $part;
+        }
+
+        return implode('/', $parts);
+    }
+
+    /**
+     * Work out which destination files are not present in the source manifest.
+     *
+     * @param array $destination_subpaths
+     * @param array $source_manifest
+     * @return array
+     */
+    public static function diff_destination_files($destination_subpaths, $source_manifest)
+    {
+        $source = array();
+
+        foreach ((array)$source_manifest as $subpath) {
+            $normalized = self::normalize_subpath($subpath);
+
+            if ('' !== $normalized) {
+                $source[$normalized] = true;
+            }
+        }
+
+        $to_delete = array();
+
+        foreach ((array)$destination_subpaths as $subpath) {
+            $normalized = self::normalize_subpath($subpath);
+
+            if ('' === $normalized || isset($source[$normalized]) || isset($to_delete[$normalized])) {
+                continue;
+            }
+
+            $to_delete[$normalized] = true;
+        }
+
+        return array_keys($to_delete);
+    }
+
+    /**
+     * List files under the destination uploads folder, relative to it.
+     * Excluded files, hidden files, manifest files and symlinks are skipped
+     * so they can never end up on a delete list.
+     *
+     * @param string $basedir
+     * @param array  $excludes
+     * @return array
+     */
+    public function scan_destination_subpaths($basedir, $excludes = array())
+    {
+        $basedir = rtrim(str_replace('\\', '/', (string)$basedir), '/');
+
+        if ('' === $basedir || !is_dir($basedir)) {
+            return array();
+        }
+
+        $subpaths = array();
+
+        try {
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($basedir, \FilesystemIterator::SKIP_DOTS)
+            );
+
+            foreach ($iterator as $file) {
+                if (!$file->isFile() || $file->isLink()) {
+                    continue;
+                }
+
+                $name = $file->getFilename();
+
+                // Hidden files and transfer manifest files are never deleted.
+                if ('' === $name || '.' === $name[0] || preg_match("/(([a-z0-9]+-){5})manifest/", $name)) {
+                    continue;
+                }
+
+                $full_path = str_replace('\\', '/', $file->getPathname());
+
+                if (0 !== strpos($full_path, $basedir . '/')) {
+                    continue;
+                }
+
+                $match = Excludes::shouldExcludeFile($full_path, $excludes);
+
+                if (!empty($match['exclude'])) {
+                    continue;
+                }
+
+                $subpaths[] = substr($full_path, strlen($basedir) + 1);
+            }
+        } catch (\Exception $e) {
+            $this->error_log->log_error($e->getMessage());
+        }
+
+        return $subpaths;
+    }
+
+    /**
+     * Delete files, given as paths relative to the uploads folder.
+     * Every path is checked to stay inside the uploads folder before it
+     * is removed. Empty subfolders left behind are pruned, but the
+     * uploads folder itself is never removed.
+     *
+     * @param string $basedir
+     * @param array  $subpaths
+     * @return array{deleted:int,failed:int}
+     */
+    public function delete_destination_files($basedir, $subpaths)
+    {
+        $result = array(
+            'deleted' => 0,
+            'failed'  => 0,
+        );
+
+        $basedir_real = realpath((string)$basedir);
+
+        if (false === $basedir_real) {
+            return $result;
+        }
+
+        $basedir = rtrim(str_replace('\\', '/', $basedir_real), '/');
+        $dirs    = array();
+
+        foreach ((array)$subpaths as $subpath) {
+            $normalized = self::normalize_subpath($subpath);
+            $parts      = '' !== $normalized ? explode('/', $normalized) : array();
+            $basename   = !empty($parts) ? end($parts) : '';
+
+            if ('' === $normalized || '' === $basename || '.' === $basename[0]) {
+                $result['failed']++;
+                continue;
+            }
+
+            $full_path = $basedir . '/' . $normalized;
+
+            if (!file_exists($full_path)) {
+                continue;
+            }
+
+            if (is_link($full_path) || is_dir($full_path)) {
+                $result['failed']++;
+                continue;
+            }
+
+            $parent_real = realpath(dirname($full_path));
+
+            if (false === $parent_real) {
+                $result['failed']++;
+                continue;
+            }
+
+            $parent = rtrim(str_replace('\\', '/', $parent_real), '/');
+
+            if ($parent !== $basedir && 0 !== strpos($parent . '/', $basedir . '/')) {
+                $result['failed']++;
+                continue;
+            }
+
+            if ($this->filesystem->unlink($full_path)) {
+                $result['deleted']++;
+
+                $dir = $parent;
+                while ('/' !== $dir && strlen($dir) > strlen($basedir) && 0 === strpos($dir . '/', $basedir . '/')) {
+                    $dirs[$dir] = true;
+                    $dir        = dirname($dir);
+                }
+            } else {
+                $result['failed']++;
+            }
+        }
+
+        // Prune subfolders that are now empty, deepest first.
+        $dirs = array_keys($dirs);
+        usort($dirs, function ($a, $b) {
+            return substr_count($b, '/') - substr_count($a, '/');
+        });
+
+        foreach ($dirs as $dir) {
+            if (strlen($dir) > strlen($basedir) && is_dir($dir)) {
+                $this->filesystem->rmdir($dir);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Save the mirror delete state for a media migration. Stored next to the
+     * transfer manifest, it is only read back once the transfer completes.
+     *
+     * @param string $migration_state_id
+     * @param array  $state
+     * @return bool
+     */
+    public function save_delete_destination_files_state($migration_state_id, $state)
+    {
+        $dir = self::get_wp_uploads_dir();
+
+        if (!$this->filesystem->mkdir($dir)) {
+            return false;
+        }
+
+        $result = @file_put_contents(
+            $dir . DIRECTORY_SEPARATOR . $this->get_delete_destination_files_file_name($migration_state_id),
+            json_encode($state)
+        );
+
+        return false !== $result;
+    }
+
+    /**
+     * @param string $migration_state_id
+     * @return array|false
+     */
+    public function get_delete_destination_files_state($migration_state_id)
+    {
+        $path = self::get_wp_uploads_dir() . DIRECTORY_SEPARATOR . $this->get_delete_destination_files_file_name($migration_state_id);
+
+        if (!is_file($path)) {
+            return false;
+        }
+
+        $contents = @file_get_contents($path);
+        $state    = false !== $contents ? json_decode($contents, true) : null;
+
+        return is_array($state) ? $state : false;
+    }
+
+    /**
+     * @param string $migration_state_id
+     */
+    public function remove_delete_destination_files_state($migration_state_id)
+    {
+        $path = self::get_wp_uploads_dir() . DIRECTORY_SEPARATOR . $this->get_delete_destination_files_file_name($migration_state_id);
+
+        if (is_file($path)) {
+            $this->filesystem->unlink($path);
+        }
+    }
+
+    /**
+     * File name for the mirror delete state. It ends in -manifest so the
+     * existing manifest cleanup removes it along with the transfer manifest.
+     *
+     * @param string $migration_state_id
+     * @return string
+     */
+    private function get_delete_destination_files_file_name($migration_state_id)
+    {
+        return '.' . $migration_state_id . '-delete-destination-manifest';
+    }
+
+    /**
+     * Ask the remote site to delete destination media files after a push.
+     * The remote site scans its own uploads folder with the same excludes,
+     * removes anything that is not in the source manifest, and reports back.
+     *
+     * @param array $source_manifest
+     * @param array $excludes
+     * @return array{deleted:int,failed:int,error:string|null}
+     */
+    public function delete_remote_destination_files($source_manifest, $excludes)
+    {
+        $result = array(
+            'deleted' => 0,
+            'failed'  => 0,
+            'error'   => null,
+        );
+
+        $state_data = $this->migration_state_manager->set_post_data();
+        $ajax_url   = trailingslashit($state_data['url']) . 'wp-admin/admin-ajax.php';
+
+        $data                    = array();
+        $data['action']          = 'wpmdbmf_respond_to_delete_destination_files';
+        $data['intent']          = $state_data['intent'];
+        $data['stage']           = 'media_files';
+        $data['remote_state_id'] = $state_data['migration_state_id'];
+        $data['sig']             = $this->http_helper->create_signature($data, $state_data['key']);
+        $data['manifest']        = base64_encode(gzencode(json_encode(array_values((array)$source_manifest))));
+        $data['excludes']        = base64_encode(gzencode(json_encode(array_values((array)$excludes))));
+
+        try {
+            $response = $this->remote_post_and_verify($ajax_url, $data);
+        } catch (\Exception $e) {
+            $result['error'] = $e->getMessage();
+
+            return $result;
+        }
+
+        $body = json_decode($response->body, true);
+
+        if (!empty($body['success']) && isset($body['data']) && is_array($body['data'])) {
+            $result['deleted'] = isset($body['data']['deleted']) ? (int)$body['data']['deleted'] : 0;
+            $result['failed']  = isset($body['data']['failed']) ? (int)$body['data']['failed'] : 0;
+        } else {
+            $result['error'] = isset($body['data']) && is_string($body['data']) ? $body['data'] : __('Deleting destination media files failed.', 'wp-migrate-db');
+        }
+
+        return $result;
+    }
 }
