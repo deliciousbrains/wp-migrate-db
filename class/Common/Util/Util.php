@@ -541,12 +541,17 @@ class Util
             return false;
         }
 
-        $current_max_execution_time  = ini_get('max_execution_time');
-        $proposed_max_execution_time = ($current_max_execution_time == 30) ? 31 : 30;
-        @set_time_limit($proposed_max_execution_time);
-        $current_max_execution_time = ini_get('max_execution_time');
+        $current_max_execution_time = (int)ini_get('max_execution_time');
 
-        return $proposed_max_execution_time == $current_max_execution_time;
+        if (0 === $current_max_execution_time) {
+            return true;
+        }
+
+        $proposed_max_execution_time = (30 === $current_max_execution_time) ? 31 : 30;
+        $available                   = (bool)@set_time_limit($proposed_max_execution_time);
+        @set_time_limit($current_max_execution_time);
+
+        return $available;
     }
 
     /**
