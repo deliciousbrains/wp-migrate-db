@@ -1350,7 +1350,9 @@ class Table
         }
 
         // don't export/migrate wpmdb specific option rows unless we're performing a backup
-        if ('backup' != $state_data['stage'] && ($this->table_helper->table_is('options', $table, 'table', $prefix) || (isset($wpdb->sitemeta) && $wpdb->sitemeta == $table))) {
+        // the "Backup Database" action runs as an export in the "migrate" stage, so check for it too
+        $is_backup = 'backup' == $state_data['stage'] || (isset($form_data['action']) && 'backup_local' === $form_data['action']);
+        if (!$is_backup && ($this->table_helper->table_is('options', $table, 'table', $prefix) || (isset($wpdb->sitemeta) && $wpdb->sitemeta == $table))) {
             $col_name = 'option_name';
 
             if (isset($wpdb->sitemeta) && $wpdb->sitemeta == $table) {
