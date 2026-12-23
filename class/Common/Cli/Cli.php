@@ -571,7 +571,8 @@ class Cli
 
 					$increment = $migration_progress - $last_migration_progress;
 
-                    if (null !== $notify) {
+					// InnoDB row counts are estimates; skip non-positive ticks to avoid a negative progress value.
+                    if (null !== $notify && $increment > 0) {
                         $notify->tick($increment);
                     }
 				} while (-1 != $current_row);
