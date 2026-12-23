@@ -139,6 +139,19 @@ class RemotePost extends Http
         $args['headers']['Content-Type'] = 'multipart/form-data; boundary=' . $this->props->multipart_boundary;
         $args['headers']['Referer']      = $this->util->referer_from_url($url);
 
+        /**
+         * Filters the headers sent with the remote post request.
+         *
+         * @param array  $headers The request headers.
+         * @param string $url     The URL being posted to.
+         * @param array  $data    The data being posted.
+         * @param string $scope   The scope of the request.
+         */
+        $filtered_headers = apply_filters('wpmdb_remote_post_headers', $args['headers'], $url, $data, $scope);
+        if (is_array($filtered_headers)) {
+            $args['headers'] = $filtered_headers;
+        }
+
         $this->dynamic_props->attempting_to_connect_to = $url;
         do_action('wpmdb_before_remote_post');
 
