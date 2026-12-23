@@ -139,7 +139,17 @@ class FullSiteExport
      **/
     protected function get_relative_dir($stage)
     {
-        return str_replace(ABSPATH, '', Util::get_stage_base_dir($stage));
+        $stage_dir       = trailingslashit(wp_normalize_path(Util::get_stage_base_dir($stage)));
+        $normalized_root = trailingslashit(wp_normalize_path(ABSPATH));
+
+        // Normalize before comparing: on Windows ABSPATH can end in a
+        // backslash while the stage dir uses forward slashes, or vice versa,
+        // which would leave the full absolute path in place.
+        if (0 === strpos($stage_dir, $normalized_root)) {
+            return rtrim(substr($stage_dir, strlen($normalized_root)), '/');
+        }
+
+        return Util::get_stage_base_dir($stage);
     }
 
     /**
