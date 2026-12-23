@@ -533,7 +533,8 @@ class ClassMap
             $this->properties,
             $this->util,
             $this->transfers_util,
-            $this->filesystem
+            $this->filesystem,
+            $this->transfers_plugin_helper
         );
 
         $this->media_files_addon_local = new MediaFilesLocal(

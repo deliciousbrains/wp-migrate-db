@@ -251,6 +251,77 @@ class PluginHelper
         }
     }
 
+    /**
+     * Delete destination media files sent by a signed push request.
+     * Runs on the remote site. Every path is confined to the uploads
+     * folder in Util::delete_destination_files().
+     *
+     * @return mixed|null
+     */
+    public function respond_to_delete_destination_files()
+    {
+        $key_rules = array(
+            'action'          => 'key',
+            'remote_state_id' => 'key',
+            'stage'           => 'string',
+            'intent'          => 'string',
+            'sig'             => 'string',
+        );
+
+        $state_data = $this->migration_state_manager->set_post_data($key_rules);
+
+        $filtered_post = $this->http_helper->filter_post_elements(
+            $state_data,
+            array(
+                'action',
+                'remote_state_id',
+                'intent',
+                'stage',
+            )
+        );
+
+        $settings = $this->settings;
+
+        if (empty($settings['key']) || !$this->http_helper->verify_signature($filtered_post, $settings['key'])) {
+            return $this->transfer_util->ajax_error($this->properties->invalid_content_verification_error . ' (#100mf)', $filtered_post);
+        }
+
+        if ('push' !== $state_data['intent'] || 'media_files' !== $state_data['stage']) {
+            return $this->transfer_util->ajax_error(__('Deleting destination media files is only available for media file pushes.', 'wp-migrate-db'), $filtered_post);
+        }
+
+        if (empty($_POST['manifest']) || !is_string($_POST['manifest']) || empty($_POST['excludes']) || !is_string($_POST['excludes'])) {
+            return $this->transfer_util->ajax_error(__('Deleting destination media files failed.', 'wp-migrate-db'), $filtered_post);
+        }
+
+        $decode_field = function ($value) {
+            $decoded = @base64_decode(sanitize_text_field(wp_unslash($value)), true);
+            $decoded = false !== $decoded ? @gzdecode($decoded) : false;
+
+            return false !== $decoded ? json_decode($decoded, true) : null;
+        };
+
+        $manifest = $decode_field($_POST['manifest']);
+        $excludes = $decode_field($_POST['excludes']);
+
+        if (!is_array($manifest) || !is_array($excludes)) {
+            return $this->transfer_util->ajax_error(__('Deleting destination media files failed.', 'wp-migrate-db'), $filtered_post);
+        }
+
+        $basedir = Util::get_wp_uploads_dir();
+        $basedir = apply_filters('wpmdb_mf_local_uploads_folder', $basedir, $state_data);
+
+        $destination = $this->transfer_util->scan_destination_subpaths($basedir, $excludes);
+        $to_delete   = Util::diff_destination_files($destination, $manifest);
+
+        $result = $this->transfer_util->delete_destination_files($basedir, $to_delete, $excludes);
+
+        return $this->http->end_ajax(array(
+            'deleted' => $result['deleted'],
+            'failed'  => $result['failed'],
+        ));
+    }
+
     public function get_top_level_items($dir)
     {
         $file_data = $this->filesystem->scandir($dir);

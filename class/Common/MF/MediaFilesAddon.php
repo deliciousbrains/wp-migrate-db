@@ -8,6 +8,7 @@ use DeliciousBrains\WPMDB\Common\Util\Util;
 use DeliciousBrains\WPMDB\Common\Addon\Addon;
 use DeliciousBrains\WPMDB\Common\Addon\AddonAbstract;
 use DeliciousBrains\WPMDB\Common\Queue\Manager;
+use DeliciousBrains\WPMDB\Common\Transfers\Files\PluginHelper;
 use DeliciousBrains\WPMDB\WPMDBDI;
 
 /**
@@ -45,6 +46,10 @@ class MediaFilesAddon extends AddonAbstract
 	 * @var Filesystem
 	 */
 	private $filesystem;
+	/**
+	 * @var PluginHelper
+	 */
+	private $transfers_plugin_helper;
     private $plugin_path;
 
 	public function __construct(
@@ -52,7 +57,8 @@ class MediaFilesAddon extends AddonAbstract
 		Properties $properties,
 		Util $util,
 		\DeliciousBrains\WPMDB\Common\Transfers\Files\Util $transfers_util,
-		Filesystem $filesystem
+		Filesystem $filesystem,
+		PluginHelper $transfers_plugin_helper = null
 	) {
 		parent::__construct( $addon, $properties );
 
@@ -64,6 +70,12 @@ class MediaFilesAddon extends AddonAbstract
 		$this->util           = $util;
 		$this->transfers_util = $transfers_util;
 		$this->filesystem     = $filesystem;
+
+		if ( null === $transfers_plugin_helper ) {
+			$transfers_plugin_helper = WPMDBDI::getInstance()->get( PluginHelper::class );
+		}
+
+		$this->transfers_plugin_helper = $transfers_plugin_helper;
 	}
 
 	public function register()
@@ -80,6 +92,9 @@ class MediaFilesAddon extends AddonAbstract
 
 		add_action( 'wpmdb_migration_complete', array($this, 'cleanup_transfer_migration') );
 		add_filter( 'wpmdb_site_details', array($this, 'filter_site_details') );
+
+		add_action( 'wp_ajax_wpmdbmf_respond_to_delete_destination_files', array($this, 'respond_to_delete_destination_files') );
+		add_action( 'wp_ajax_nopriv_wpmdbmf_respond_to_delete_destination_files', array($this, 'respond_to_delete_destination_files') );
 	}
 
 	/**
@@ -160,6 +175,7 @@ class MediaFilesAddon extends AddonAbstract
 		}
 		$max_file_uploads                     = ( empty( $max_file_uploads ) ) ? 20 : $max_file_uploads;
 		$data['media_files_max_file_uploads'] = apply_filters( 'wpmdbmf_max_file_uploads', $max_file_uploads );
+		$data['media_files_delete_destination_files'] = apply_filters( 'wpmdb_mf_delete_destination_files', false ) ? '1' : '0';
 
 		return $data;
 	}
@@ -198,6 +214,15 @@ class MediaFilesAddon extends AddonAbstract
 		$uploads = \DeliciousBrains\WPMDB\Common\Transfers\Files\Util::get_wp_uploads_dir();
 
 		$this->transfers_util->remove_manifests( $uploads );
+	}
+
+	/**
+	 * Remote responder for deleting destination media files after a push.
+	 * The request is signed, the same way as the other remote responders.
+	 */
+	public function respond_to_delete_destination_files()
+	{
+		$this->transfers_plugin_helper->respond_to_delete_destination_files();
 	}
 
 	/**

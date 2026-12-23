@@ -160,7 +160,8 @@ class MediaFilesLocal
             'stage'              => 'string',
             'date'               => 'string',
             'timezone'           => 'string',
-            'is_cli_migration'   => 'int'
+            'is_cli_migration'   => 'int',
+            'media_delete_destination_files' => 'bool'
         );
 
         $state_data = Persistence::setPostData($key_rules, __METHOD__);
@@ -204,6 +205,31 @@ class MediaFilesLocal
 
         if (is_wp_error($file_list)) {
             return $file_list;
+        }
+
+        // Mirror delete only applies to a full media scan. Date filtered scans
+        // leave older source files out of the list on purpose, so comparing
+        // against them would delete valid destination files.
+        $delete_destination_files = !empty($date)
+            ? false
+            : (bool)apply_filters('wpmdb_mf_delete_destination_files', !empty($state_data['media_delete_destination_files']), $state_data);
+
+        if ($delete_destination_files) {
+            $manifest = isset($file_list['meta']['manifest']) && is_array($file_list['meta']['manifest'])
+                ? $file_list['meta']['manifest']
+                : array();
+            $scan_complete = !isset($file_list['meta']['scan_completed']) || true === $file_list['meta']['scan_completed'];
+
+            // The recursive scanner can stop short of a full scan. Only keep the
+            // option on when the scan covered the whole uploads folder.
+            if ($scan_complete) {
+                $this->transfer_util->save_delete_destination_files_state($state_data['migration_state_id'], array(
+                    'enabled'  => true,
+                    'intent'   => $state_data['intent'],
+                    'excludes' => $excludes,
+                    'manifest' => $manifest,
+                ));
+            }
         }
 
         $queue_status = $this->queue_helper->populate_queue($file_list, $state_data['intent'], $state_data['stage'], $state_data['migration_state_id']);
@@ -273,6 +299,8 @@ class MediaFilesLocal
             // Clear out queue in case there is a next step
             $this->queue_manager->truncate_queue();
 
+            $this->delete_destination_files_after_transfer($state_data);
+
             return $this->http->end_ajax(['status' => 'complete']);
         }
 
@@ -289,6 +317,54 @@ class MediaFilesLocal
 
         //Client should check error status for files and if a 500 is encountered kill the migration stage
         return $this->http->end_ajax($result);
+    }
+
+    /**
+     * Remove destination media files that are not in the source manifest.
+     * Only runs once the queue is empty, so a failed transfer never deletes
+     * anything. Runs for pull locally and for push on the remote site.
+     *
+     * @param array $state_data
+     */
+    public function delete_destination_files_after_transfer($state_data)
+    {
+        $migration_state_id = isset($state_data['migration_state_id']) ? $state_data['migration_state_id'] : '';
+
+        if ('media_files' !== (isset($state_data['stage']) ? $state_data['stage'] : '') || '' === $migration_state_id || 'savefile' === (isset($state_data['intent']) ? $state_data['intent'] : '')) {
+            return;
+        }
+
+        $state = $this->transfer_util->get_delete_destination_files_state($migration_state_id);
+
+        if (false === $state || empty($state['enabled'])) {
+            return;
+        }
+
+        // Drop the state first. Deleting files must never run twice for one transfer.
+        $this->transfer_util->remove_delete_destination_files_state($migration_state_id);
+
+        $manifest = isset($state['manifest']) && is_array($state['manifest']) ? $state['manifest'] : array();
+        $excludes = isset($state['excludes']) && is_array($state['excludes']) ? $state['excludes'] : array();
+        $intent   = isset($state['intent']) ? $state['intent'] : (isset($state_data['intent']) ? $state_data['intent'] : '');
+
+        if ('pull' === $intent) {
+            $basedir = Files_Util::get_wp_uploads_dir();
+            $basedir = apply_filters('wpmdb_mf_local_uploads_folder', $basedir, $state_data);
+
+            $destination = $this->transfer_util->scan_destination_subpaths($basedir, $excludes);
+            $to_delete   = Files_Util::diff_destination_files($destination, $manifest);
+            $result      = $this->transfer_util->delete_destination_files($basedir, $to_delete, $excludes);
+
+            if (!empty($result['failed'])) {
+                error_log(sprintf('WP Migrate: %d destination media files could not be deleted.', (int)$result['failed']));
+            }
+        } elseif ('push' === $intent) {
+            $result = $this->transfer_util->delete_remote_destination_files($manifest, $excludes);
+
+            if (!empty($result['error']) || !empty($result['failed'])) {
+                error_log(sprintf('WP Migrate: deleting destination media files on the remote site failed. %s', isset($result['error']) ? (string)$result['error'] : ''));
+            }
+        }
     }
 
     public function mf_migration_complete()
