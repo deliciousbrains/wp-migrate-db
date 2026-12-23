@@ -44,10 +44,10 @@ class FullSiteExport
             return new \WP_Error('wp-migrate-db-export-not-created', __('Could not create ZIP Archive', 'wp-migrate-db'));
         }
         $stages = json_decode($state_data['stages']);
-        $zip->addEmptyDir($this->determine_path('other_files', $stages));
-        $zip->addEmptyDir($this->determine_path('theme_files', $stages));
-        $zip->addEmptyDir($this->determine_path('plugin_files', $stages));
-        $zip->addEmptyDir($this->determine_path('media_files', $stages));
+        $zip->addEmptyDir($this->normalize_zip_path($this->determine_path('other_files', $stages)));
+        $zip->addEmptyDir($this->normalize_zip_path($this->determine_path('theme_files', $stages)));
+        $zip->addEmptyDir($this->normalize_zip_path($this->determine_path('plugin_files', $stages)));
+        $zip->addEmptyDir($this->normalize_zip_path($this->determine_path('media_files', $stages)));
         $zip->addFromString(self::MANIFEST, $this->get_manifest_json());
         $zip->close();
         return true;
@@ -80,7 +80,7 @@ class FullSiteExport
                 $file          = $this->apply_file_filters($file, $state_data);
                 $relative_path = $stage === 'core' ? $file['relative_root_path'] : $file['relative_path'];
                 $relative_path = apply_filters('wpmdb_export_relative_path', $relative_path, $state_data);
-                $add_file      = $zip->addFile($file['absolute_path'], $path . DIRECTORY_SEPARATOR . $relative_path);
+                $add_file      = $zip->addFile($file['absolute_path'], $this->normalize_zip_path($path . DIRECTORY_SEPARATOR . $relative_path));
                 if ( ! $add_file) {
                     return new \WP_Error('wp-migrate-db-could-not-add-file-to-archive',
                         /* translators: %s is the file name. */
@@ -140,6 +140,21 @@ class FullSiteExport
     protected function get_relative_dir($stage)
     {
         return str_replace(ABSPATH, '', Util::get_stage_base_dir($stage));
+    }
+
+    /**
+     * Normalize a path for use as a ZIP entry name.
+     *
+     * ZIP entry names must use forward slashes. On Windows the paths built
+     * above can contain backslashes and duplicate separators, which other
+     * tools treat as part of the file name instead of a directory boundary.
+     *
+     * @param string $path
+     * @return string
+     */
+    protected function normalize_zip_path($path)
+    {
+        return wp_normalize_path($path);
     }
 
     /**
