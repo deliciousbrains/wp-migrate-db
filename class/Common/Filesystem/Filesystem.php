@@ -1112,16 +1112,16 @@ class Filesystem
     }
 
     /**
-     * @return array|bool|mixed|void
+     * @return array
      */
     protected function get_active_plugins()
     {
-        $active_plugins = get_option('active_plugins');
+        $active_plugins = (array) get_option('active_plugins', array());
 
         if (is_multisite()) {
             // get active plugins for the network
             $network_plugins = get_site_option('active_sitewide_plugins');
-            if ($network_plugins) {
+            if (is_array($network_plugins)) {
                 $network_plugins = array_keys($network_plugins);
                 $active_plugins  = array_merge($active_plugins, $network_plugins);
             }
