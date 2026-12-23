@@ -3,6 +3,7 @@
 namespace DeliciousBrains\WPMDB\Common\Filesystem;
 
 use DeliciousBrains\WPMDB\Common\FormData\FormData;
+use DeliciousBrains\WPMDB\Common\FullSite\FullSiteExport;
 use DeliciousBrains\WPMDB\Common\MigrationPersistence\Persistence;
 use DeliciousBrains\WPMDB\Common\Properties\Properties;
 use DeliciousBrains\WPMDB\Common\Sql\TableHelper;
@@ -859,9 +860,6 @@ class Filesystem
     function download_file()
     {
         $is_full_site_export = !empty($_GET['fullSiteExport']);
-        if ($is_full_site_export) {
-            do_action('wpmdb_migration_complete');
-        }
 
         $util         = $this->container->get(Util::class);
         $table_helper = $this->container->get(TableHelper::class);
@@ -888,6 +886,16 @@ class Filesystem
         if ($resolved_diskfile === false ||
             strpos($resolved_diskfile, $upload_path . DIRECTORY_SEPARATOR) !== 0) {
             wp_die(__('Invalid file path.', 'wp-migrate-db'));
+        }
+
+        if ($is_full_site_export) {
+            $full_site_export = $this->container->get(FullSiteExport::class);
+            $validation       = $full_site_export->validate_export_zip($resolved_diskfile);
+            if (is_wp_error($validation)) {
+                wp_die($validation->get_error_message());
+            }
+
+            do_action('wpmdb_migration_complete');
         }
 
         $filename         = basename($diskfile);
