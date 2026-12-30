@@ -2098,7 +2098,8 @@ class Table
 
         if (is_multisite()) {
             $tables         = $this->get_tables('prefix');
-            $sql            = "SELECT DISTINCT `post_type` FROM `{$wpdb->base_prefix}posts` ;";
+            $posts_table    = $wpdb->get_blog_prefix( 1 ) . 'posts';
+            $sql            = "SELECT DISTINCT `post_type` FROM `{$posts_table}` ;";
             $post_types     = $wpdb->get_results($sql, ARRAY_A);
             $prefix_escaped = preg_quote($wpdb->base_prefix, '/');
 
